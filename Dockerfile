@@ -11,7 +11,7 @@
 # is harmless here and nowhere near the shipped artifact: CGO_ENABLED=0 means
 # the binary links no libc, so the builder's userland contributes nothing to
 # the image beyond the Go toolchain that produced it.
-FROM golang:1.27.4-alpine3.23 AS build
+FROM golang:1.26.11-alpine3.23 AS build
 
 WORKDIR /src
 
@@ -45,7 +45,7 @@ RUN mkdir -p /out/data-dir && chown 65532:65532 /out/data-dir
 # The version and every transitive checksum live in build/litestream/go.mod
 # and go.sum — a build-only module that nothing imports. Nothing is vendored
 # and no source is patched; only dependency versions differ from upstream's.
-FROM golang:1.27.4-alpine3.23 AS litestream
+FROM golang:1.26.11-alpine3.23 AS litestream
 
 WORKDIR /litestream
 
@@ -65,7 +65,12 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" \
 # is unchanged and enforced in docker-compose.yml.
 FROM alpine:3.24
 
-RUN apk add --no-cache ca-certificates && \
+# apk upgrade: the alpine tag is rebuilt on upstream's schedule, not ours, so
+# a fixed package (libcrypto3 3.5.9-r2, say) can sit unshipped for weeks
+# while the release scan fails on it. Upgrading here ships the fix with the
+# next build.
+RUN apk upgrade --no-cache && \
+    apk add --no-cache ca-certificates && \
     addgroup -g 65532 nonroot && \
     adduser -D -H -u 65532 -G nonroot nonroot
 
