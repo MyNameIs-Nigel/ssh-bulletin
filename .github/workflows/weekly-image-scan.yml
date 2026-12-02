@@ -1,0 +1,65 @@
+name: Weekly Image Scan
+
+# The checks that can go red with no commit at all. An advisory published
+# against a dependency, or against the alpine base of an image nobody has
+# rebuilt, makes the shipped build unsafe while every other workflow stays
+# green, because nothing ran. Same shape as ssh-arcadelobby's weekly scan and
+# ssh-farm's Nightly; failures reach the owner through GitHub's own
+# scheduled-workflow notification.
+
+on:
+  schedule:
+    - cron: '43 15 * * 1' # Mondays, after the lobby's scan.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-image-scan-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  images:
+    name: Published image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan the production image
+        run: scripts/ci/scan-published-images.sh "$RUNNER_TEMP/weekly-images" ghcr.io/mynameis-nigel/ssh-bulletin
+      - name: Keep reports by digest
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: weekly-image-reports-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/weekly-images/*.json
+          if-no-files-found: ignore
+          retention-days: 35
+
+  dependencies:
+    name: Go dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            build/litestream/go.sum
+      - name: Install govulncheck
+        run: |
+          GOBIN="$RUNNER_TEMP/bin" go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: govulncheck
+        run: govulncheck ./...
+      - name: govulncheck (litestream build module)
+        working-directory: build/litestream
+        run: govulncheck github.com/benbjohnson/litestream/cmd/litestream

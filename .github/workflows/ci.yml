@@ -51,3 +51,25 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_COMMENTS: "false"
+
+  gate:
+    # One stable check name for the main ruleset, however the jobs above
+    # change. Jobs skipped by their own `if:` pass; a failure or cancellation
+    # anywhere fails the gate.
+    name: CI gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    needs: [verify, supply-chain]
+    if: ${{ always() }}
+    steps:
+      - name: Require every CI job to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for result in $RESULTS; do
+            case "$result" in
+              success|skipped) ;;
+              *) echo "::error::a required CI job ended $result"; exit 1 ;;
+            esac
+          done
