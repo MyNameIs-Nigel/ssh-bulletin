@@ -39,7 +39,7 @@ jobs:
           "$RUNNER_TEMP/bin/actionlint"
       - name: Check rollout scripts
         run: |
-          shellcheck entrypoint.sh scripts/ci/smoke-image.sh scripts/deploy/remote-deploy.sh
+          shellcheck entrypoint.sh scripts/ci/*.sh scripts/deploy/remote-deploy.sh
           python3 scripts/deploy/test_deploy.py
       - name: gofmt
         run: |
