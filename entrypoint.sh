@@ -67,6 +67,16 @@ if [ -z "${LITESTREAM_REPLICA_URL:-}" ]; then
 	exec /app/ssh-bulletin
 fi
 
+# Upload cadence: the worst-case loss if the instance dies outright. A
+# graceful stop (deploy, restart) always flushes first, whatever this says.
+# Board posts. The operator chose daily replication for the bulletin:
+# a crash (not a deploy) can lose up to a day of posts.
+# Cost is driven by litestream's background timers, not by this; see
+# etc/litestream.yml. The restore drills override this to 1s.
+: "${LITESTREAM_SYNC_INTERVAL:=24h}"
+export LITESTREAM_SYNC_INTERVAL
+echo "entrypoint: litestream uploads every $LITESTREAM_SYNC_INTERVAL"
+
 # -config defaults to /etc/litestream.yml, which resolves $BULLETIN_DB_PATH and
 # $LITESTREAM_REPLICA_URL — the single source of truth for both this restore
 # and the replicate call below, so they can never point at different places.
