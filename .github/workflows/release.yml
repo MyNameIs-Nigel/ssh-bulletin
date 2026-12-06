@@ -4,6 +4,8 @@ on:
   release:
     types: [published]
 
+# Never interrupt an active SSM deployment. GitHub concurrency is
+# repository-scoped; remote-deploy.sh's host lock serializes the whole fleet.
 concurrency:
   group: release-production
   cancel-in-progress: false
@@ -24,8 +26,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
           ref: ${{ github.sha }}
+          persist-credentials: false
           fetch-depth: 0
       - id: release
         name: Validate release tag and main ancestry
@@ -37,16 +39,19 @@ jobs:
             echo "::error::Release tag must be vMAJOR.MINOR.PATCH"
             exit 1
           fi
-          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+          git fetch origin main
+          git merge-base --is-ancestor HEAD origin/main
           test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$(git rev-parse HEAD)"
           echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
 
+  # The same contract CI holds pull requests to, so main can never be released
+  # against a weaker gate than the branches feeding it.
   verify:
+    name: verify
     needs: release
     uses: ./.github/workflows/verify.yml
     with:
-      test-count: 2
-      build-image: false # publish builds it for real
+      build-image: false # publish builds, smoke-tests and scans the real candidate
 
   publish:
     name: publish image
@@ -64,8 +69,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
           ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -74,6 +79,8 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: meta
         run: echo "sha_short=sha-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+      # Pushed by digest only. No tag points at the candidate until it has
+      # booted, advertised its version and passed the scan below.
       - id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -89,26 +96,28 @@ jobs:
           sbom: true
           provenance: mode=max
           outputs: type=image,name=${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
-      - name: Smoke-test and scan the candidate digest
+
+      - name: Smoke-test the candidate digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
           VERSION: ${{ needs.release.outputs.version }}
         run: |
-          image="$IMAGE_NAME@$DIGEST"
-          docker pull --platform linux/amd64 "$image"
-          scripts/ci/smoke-image.sh "$image" "$VERSION"
-          archive="$RUNNER_TEMP/bulletin-image.tar"
-          docker save -o "$archive" "$image"
-          docker run --rm --mount "type=bind,src=$archive,dst=/image.tar,readonly" \
-            ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
-            image --input /image.tar --scanners vuln --no-progress \
-            --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed
-      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+          docker pull --platform linux/amd64 "$IMAGE_NAME@$DIGEST"
+          scripts/ci/smoke-image.sh "$IMAGE_NAME@$DIGEST" "$VERSION"
+
+      - name: Scan the candidate digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: scripts/ci/scan-image.sh "$IMAGE_NAME@$DIGEST" "$RUNNER_TEMP/image-scan.json"
+
+      - name: Sign the build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE_NAME }}
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
-      - name: Tag the approved digest
+
+      - name: Promote the approved digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
           VERSION: ${{ needs.release.outputs.version }}
@@ -122,11 +131,117 @@ jobs:
 
   deploy:
     needs: [release, publish]
-    if: vars.ARCADE_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment: production
     permissions:
-      contents: read
       id-token: write
-    uses: ./.github/workflows/deploy.yml
-    with:
-      digest: ${{ needs.publish.outputs.digest }}
-      version: ${{ needs.release.outputs.version }}
+      contents: read
+      packages: write # records the deployed digest as :production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.ARCADE_DEPLOY_ROLE }}
+          aws-region: us-east-1
+      - name: Look up the last recorded production image
+        id: previous
+        run: |
+          previous=$(docker buildx imagetools inspect "$IMAGE_NAME:production" --format '{{json .Manifest}}' 2>/dev/null | jq -r .digest || true)
+          if [[ "$previous" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "image=$IMAGE_NAME@$previous" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy release through SSM
+        id: rollout
+        env:
+          INSTANCE_ID: ${{ vars.ARCADE_INSTANCE_ID }}
+          IMAGE: ${{ env.IMAGE_NAME }}@${{ needs.publish.outputs.digest }}
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          jq -n \
+            --arg script "$(base64 -w0 scripts/deploy/remote-deploy.sh)" \
+            --arg image "$IMAGE" --arg version "$VERSION" \
+            '{executionTimeout: ["1500"], commands: [
+              "set -eu",
+              "script=$(mktemp)",
+              "trap \"rm -f $script\" EXIT",
+              "printf %s \($script) | base64 -d > \"$script\"",
+              "SERVICE=bulletin IMAGE=\($image) VERSION=\($version) sh \"$script\""
+            ]}' > params.json
+          command_id=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --timeout-seconds 1800 \
+            --comment "deploy bulletin $VERSION" \
+            --parameters file://params.json \
+            --query Command.CommandId --output text)
+          echo "command_id=$command_id" >> "$GITHUB_OUTPUT"
+          # The standard waiter stops too early for a queued host deployment.
+          for _ in $(seq 1 170); do
+            status=$(aws ssm get-command-invocation --command-id "$command_id" \
+              --instance-id "$INSTANCE_ID" --query Status --output text 2>/dev/null || true)
+            case "$status" in
+              Success|Cancelled|TimedOut|Failed|Cancelling) break ;;
+            esac
+            sleep 10
+          done
+          aws ssm get-command-invocation --command-id "$command_id" \
+            --instance-id "$INSTANCE_ID" \
+            --query '{Status:Status,Out:StandardOutputContent,Err:StandardErrorContent}' \
+            --output json | tee result.json
+          test "$(jq -r .Status result.json)" = Success
+
+      - name: Sign in to record the production image
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Record the deployed digest
+        id: record
+        env:
+          DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |
+          docker buildx imagetools create --prefer-index=false --tag "$IMAGE_NAME:production" "$IMAGE_NAME@$DIGEST"
+          manifest=$(docker buildx imagetools inspect "$IMAGE_NAME:production" --format '{{json .Manifest}}')
+          test "$(jq -er .digest <<< "$manifest")" = "$DIGEST"
+
+      - name: Summarize the deployment attempt
+        if: ${{ always() }}
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+          PREVIOUS_IMAGE: ${{ steps.previous.outputs.image }}
+          COMMAND_ID: ${{ steps.rollout.outputs.command_id }}
+          ROLLOUT: ${{ steps.rollout.outcome }}
+          RECORD: ${{ steps.record.outcome }}
+        run: |
+          banner="Not verified"
+          recovery="See SSM output"
+          if [[ "$ROLLOUT" == success ]]; then
+            banner="SSH-2.0-$VERSION"
+            recovery="No rollback needed"
+          elif [[ -f result.json ]]; then
+            if jq -e '.Out | contains("Previous build restored.")' result.json >/dev/null; then
+              recovery="Previous build restored"
+            elif jq -e '.Err | contains("ROLLBACK FAILED")' result.json >/dev/null; then
+              recovery="Rollback failed"
+            fi
+          fi
+          {
+            echo "### Bulletin rollout: v$VERSION"
+            echo
+            echo "- Source revision: \`$GITHUB_SHA\`"
+            echo "- Candidate: \`$IMAGE_NAME@$DIGEST\`"
+            echo "- Last recorded production image: \`${PREVIOUS_IMAGE:-Unavailable}\`"
+            echo "- Observed banner: \`$banner\`"
+            echo "- SSM command: \`${COMMAND_ID:-Not started}\`"
+            echo "- Rollout: $ROLLOUT"
+            echo "- Recovery: $recovery"
+            echo "- Production digest record: $RECORD"
+          } >> "$GITHUB_STEP_SUMMARY"
