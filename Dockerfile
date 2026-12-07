@@ -64,7 +64,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" \
 # a shell to seed the host key and hand off to litestream. The
 # rest of the hardening (non-root, read-only rootfs, dropped capabilities)
 # is unchanged and enforced in docker-compose.yml.
-FROM alpine:3.24
+FROM alpine:3.25
 
 # apk upgrade: the alpine tag is rebuilt on upstream's schedule, not ours, so
 # a fixed package (libcrypto3 3.5.9-r2, say) can sit unshipped for weeks
