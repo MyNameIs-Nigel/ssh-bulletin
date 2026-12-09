@@ -4,6 +4,8 @@
 [![Release](https://github.com/MyNameIs-Nigel/ssh-bulletin/actions/workflows/release.yml/badge.svg?event=release)](https://github.com/MyNameIs-Nigel/ssh-bulletin/actions/workflows/release.yml)
 [![Latest release](https://img.shields.io/github/v/release/MyNameIs-Nigel/ssh-bulletin?label=latest%20release)](https://github.com/MyNameIs-Nigel/ssh-bulletin/releases/latest)
 
+![Bulletin's animated splash screen: a bridge over moving water above the BULLETIN wordmark](docs/media/splash.gif)
+
 A bulletin board you reach over SSH — part of the **ssharcade** fleet.
 
 ```
