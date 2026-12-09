@@ -130,17 +130,7 @@ func TestRenderGoldens(t *testing.T) {
 	}
 	for _, sz := range sizes {
 		for _, s := range shots {
-			m := New(Deps{Service: svc, Fingerprint: "SHA256:demo-0", Account: s.acct, Width: sz[0], Height: sz[1],
-				Now: func() time.Time { return fixedNow }, Suggested: "nigel"})
-			msgs := []tea.Msg{tea.WindowSizeMsg{Width: sz[0], Height: sz[1]}}
-			for _, k := range s.keys {
-				msgs = append(msgs, key(k))
-			}
-			m = drive(t, m, msgs...)
-			if m.overlay != ovNone {
-				m.overlayT = 1
-			}
-			m.accentT = 1
+			m := shotModel(t, svc, s.acct, sz[0], sz[1], s.keys...)
 			out := m.View().Content
 			name := filepath.Join(dir, s.name+"-"+itoa2(sz[0])+"x"+itoa2(sz[1])+".ans")
 			if err := os.WriteFile(name, []byte(out), 0o644); err != nil {
@@ -151,6 +141,24 @@ func TestRenderGoldens(t *testing.T) {
 	// Too small.
 	m := New(Deps{Service: svc, Fingerprint: "x", Account: &acct, Width: 50, Height: 15, NoSplash: true, Now: func() time.Time { return fixedNow }})
 	_ = os.WriteFile(filepath.Join(dir, "tiny-50x15.ans"), []byte(m.View().Content), 0o644)
+}
+
+// shotModel builds a session at w×h with the clock pinned to fixedNow, drives
+// keys through it, and settles any fades so the frame is the resting one.
+func shotModel(t *testing.T, svc *board.Service, acct *board.Account, w, h int, keys ...string) Model {
+	t.Helper()
+	m := New(Deps{Service: svc, Fingerprint: "SHA256:demo-0", Account: acct, Width: w, Height: h,
+		Now: func() time.Time { return fixedNow }, Suggested: "nigel"})
+	msgs := []tea.Msg{tea.WindowSizeMsg{Width: w, Height: h}}
+	for _, k := range keys {
+		msgs = append(msgs, key(k))
+	}
+	m = drive(t, m, msgs...)
+	if m.overlay != ovNone {
+		m.overlayT = 1
+	}
+	m.accentT = 1
+	return m
 }
 
 func itoa2(n int) string { return strconv.Itoa(n) }

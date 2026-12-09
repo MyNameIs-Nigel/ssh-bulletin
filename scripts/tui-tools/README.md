@@ -35,6 +35,34 @@ Run `node latency.mjs 3322 2226 300` in another shell, then record the same scen
 
 ## Development scenarios
 
-The default scene captures the animated splash. Use `help.json` to exercise onboarding with the test identity, navigate to Help and measure terminal RTT. The scene expects the SSH username to be available as a handle in a fresh dev database.
+The default scene captures the animated splash. `splash.json` records a longer splash for the README: record it to `docs/media/splash.cast` with `node tui.mjs record 2226 /tmp/arcade-capture-key splash.json ../../docs/media/splash.cast`, then run `media` to render `docs/media/splash.gif`. Use `help.json` to exercise onboarding with the test identity, navigate to Help and measure terminal RTT. The scene expects the SSH username to be available as a handle in a fresh dev database.
 
 From the repository root, run `go test ./internal/board -run '^$' -bench BenchmarkChatWithSlowReaders -benchmem` to measure chat fan-out with 0, 16 and 128 stalled readers and one active reader.
+
+## Stills, GIFs and social-preview cards
+
+`media.json` lists every image this repository publishes. It renders from committed goldens and recordings, so no server is needed. From the repository root:
+
+```sh
+node scripts/tui-tools/tui.mjs media scripts/tui-tools/media.json
+```
+
+Paths in `media.json` are relative to the repository root. It has three lists, rendered in this order:
+
+- `stills`: one frame to a PNG. `ansi` names a golden file of `View()` output, or `run` names a command whose standard output is one frame. `size` is the `COLSxROWS` the frame was rendered for. `background` sets the terminal's default background for frames that rely on it: Bubble Tea sets that colour with an OSC 11 sequence, which a golden does not contain. `scale: 2` renders at twice the pixel density for sharp README images.
+- `casts`: a committed recording to a GIF, or to a PNG of its last screen. `fps` sets the sample rate, and `from` and `to` trim it in seconds.
+- `cards`: a 1280×640 social-preview card from `card.html`, with `title`, `tagline`, `screen` (a PNG, usually one of the stills), and optionally `points`, `accent`, `command` and `window` (the title bar text).
+
+The same steps work on single files:
+
+```sh
+node tui.mjs golden FRAME.ans 100x38 /tmp/frame.png
+node tui.mjs render /tmp/scene.cast /tmp/motion.gif 10 0.5 6
+node tui.mjs card card.json /tmp/card.png
+```
+
+To refresh a recording, record its scene against an isolated development instance (see above) directly into `docs/media/`, then run `media`. The same goldens and recordings always produce identical images. The terminal font, DejaVu Sans Mono, is bundled with the tools. Emoji come from the system's colour emoji font: on Linux, install Noto Color Emoji.
+
+GitHub has no API for social previews. Upload `docs/media/social-preview.png` in the repository's **Settings → General → Social preview**.
+
+`tui.mjs`, `card.html`, `.gitignore` and the package files are identical in every ssharcade repository. Change them in one repository and copy them to the others.

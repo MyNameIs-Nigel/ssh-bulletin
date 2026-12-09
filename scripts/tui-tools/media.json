@@ -1,0 +1,29 @@
+{
+  "stills": [
+    {
+      "out": "docs/media/thread.png",
+      "ansi": "internal/tui/testdata/golden/thread-rich-110x36.ans",
+      "size": "110x36",
+      "background": "#0a0918",
+      "scale": 2
+    }
+  ],
+  "casts": [
+    {
+      "out": "docs/media/splash.gif",
+      "cast": "docs/media/splash.cast",
+      "fps": 10
+    }
+  ],
+  "cards": [
+    {
+      "out": "docs/media/social-preview.png",
+      "screen": "docs/media/thread.png",
+      "title": "Bulletin",
+      "tagline": "A message board you reach over SSH. Your key is your account: no password, no email.",
+      "points": ["Boards, threads and live chat", "Markdown, @mentions and #links", "Profiles, friends and flair"],
+      "accent": "#ff9fc6",
+      "window": "ssh ssharcade.dev · BULLETIN"
+    }
+  ]
+}
