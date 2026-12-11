@@ -11,7 +11,7 @@
 # is harmless here and nowhere near the shipped artifact: CGO_ENABLED=0 means
 # the binary links no libc, so the builder's userland contributes nothing to
 # the image beyond the Go toolchain that produced it.
-FROM golang:1.26.11-alpine3.23 AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine3.23 AS build
 
 WORKDIR /src
 
@@ -19,8 +19,9 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
+ARG TARGETARCH
 ARG VERSION=dev
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X github.com/mynameis-nigel/ssh-bulletin/internal/version.Version=${VERSION}" \
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X github.com/mynameis-nigel/ssh-bulletin/internal/version.Version=${VERSION}" \
         -o /out/ssh-bulletin ./cmd/ssh-bulletin
 
 # Pre-create the data directory with the runtime user's ownership so the
@@ -46,7 +47,7 @@ RUN mkdir -p /out/data-dir && chown 65532:65532 /out/data-dir
 # The version and every transitive checksum live in build/litestream/go.mod
 # and go.sum — a build-only module that nothing imports. Nothing is vendored
 # and no source is patched; only dependency versions differ from upstream's.
-FROM golang:1.26.11-alpine3.23 AS litestream
+FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine3.23 AS litestream
 
 WORKDIR /litestream
 
@@ -55,7 +56,8 @@ WORKDIR /litestream
 COPY build/litestream/go.mod build/litestream/go.sum ./
 RUN go mod download
 
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" \
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" \
         -o /out/litestream github.com/benbjohnson/litestream/cmd/litestream
 
 # ---- Runtime stage --------------------------------------------------------

@@ -3,7 +3,7 @@
 set -eu
 image=${1:?image required}
 version=${2:?version required}
-container=$(docker run -d --read-only --tmpfs /tmp --cap-drop ALL \
+container=$(docker run -d --platform "${IMAGE_PLATFORM:-linux/amd64}" --read-only --tmpfs /tmp --cap-drop ALL \
   --security-opt no-new-privileges \
   -e BULLETIN_OWNER_FINGERPRINT=SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA \
   "$image")
