@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 )
@@ -22,23 +23,19 @@ type PostRef struct {
 	PostID   int64
 }
 
-// placeholders is "?, ?, ?" for n parameters.
-func placeholders(n int) string {
-	return strings.TrimSuffix(strings.Repeat("?, ", n), ", ")
-}
-
 // ProfilesByHandle loads accounts by lowercased handle, keyed the same way.
 func (st *Store) ProfilesByHandle(ctx context.Context, lowers []string) (map[string]ProfileEntry, error) {
 	out := map[string]ProfileEntry{}
 	if len(lowers) == 0 {
 		return out, nil
 	}
-	args := make([]any, len(lowers))
-	for i, h := range lowers {
-		args[i] = h
+	handles, err := json.Marshal(lowers)
+	if err != nil {
+		return nil, err
 	}
-	rows, err := st.db.QueryContext(ctx, `SELECT a.handle_lower, a.id, a.handle, a.palette, `+roleSQL+`
-		FROM accounts a WHERE a.handle_lower IN (`+placeholders(len(lowers))+`)`, args...)
+	const query = `SELECT a.handle_lower, a.id, a.handle, a.palette, ` + roleSQL + `
+		FROM accounts a WHERE a.handle_lower IN (SELECT value FROM json_each(?))`
+	rows, err := st.db.QueryContext(ctx, query, string(handles))
 	if err != nil {
 		return nil, err
 	}
@@ -78,11 +75,12 @@ func (st *Store) ThreadsByID(ctx context.Context, ids []int64) (map[int64]Thread
 	if len(ids) == 0 {
 		return out, nil
 	}
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		args[i] = id
+	threadIDs, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
 	}
-	rows, err := st.db.QueryContext(ctx, threadSelect+` WHERE t.id IN (`+placeholders(len(ids))+`)`, args...)
+	const query = threadSelect + ` WHERE t.id IN (SELECT value FROM json_each(?))`
+	rows, err := st.db.QueryContext(ctx, query, string(threadIDs))
 	if err != nil {
 		return nil, err
 	}

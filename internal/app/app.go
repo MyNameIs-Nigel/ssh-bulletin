@@ -91,7 +91,7 @@ func run() int {
 
 	sig := <-done
 	logger.Info("shutdown signal received", "signal", sig.String())
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, ssh.ErrServerClosed) {
 		logger.Error("shutdown failed", "error", err)

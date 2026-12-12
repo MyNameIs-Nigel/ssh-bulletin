@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 )
 
@@ -27,22 +28,21 @@ func addInboxActivity(ctx context.Context, tx *sql.Tx, threadID, postID, actorID
 	if !reply && len(mentions) == 0 {
 		return nil
 	}
-	sources := `SELECT author_id, ? FROM threads WHERE id = ? AND ?
-		UNION ALL SELECT author_id, ? FROM posts WHERE id = ? AND removed = 0 AND deleted = 0`
-	args := []any{ThreadReply, threadID, reply, DirectReply, replyTo}
-	if len(mentions) > 0 {
-		sources += ` UNION ALL SELECT id, ? FROM accounts WHERE handle_lower IN (` + placeholders(len(mentions)) + `)`
-		args = append(args, Mention)
-		for _, handle := range mentions {
-			args = append(args, handle)
-		}
+	handles, err := json.Marshal(mentions)
+	if err != nil {
+		return err
 	}
-	_, err := tx.ExecContext(ctx, `WITH recipients(viewer, reason) AS (`+sources+`)
+	_, err = tx.ExecContext(ctx, `WITH recipients(viewer, reason) AS (
+		SELECT author_id, ? FROM threads WHERE id = ? AND ?
+		UNION ALL SELECT author_id, ? FROM posts WHERE id = ? AND removed = 0 AND deleted = 0
+		UNION ALL SELECT id, ? FROM accounts WHERE handle_lower IN (SELECT value FROM json_each(?))
+	)
 		INSERT INTO inbox (viewer_id, post_id, reasons)
 		SELECT viewer, ?, SUM(DISTINCT reason) FROM recipients WHERE viewer != ?
 		AND NOT EXISTS (SELECT 1 FROM mutes WHERE viewer_id = viewer AND muted_id = ?)
 		AND NOT EXISTS (SELECT 1 FROM thread_mutes WHERE viewer_id = viewer AND thread_id = ?)
-		GROUP BY viewer`, append(args, postID, actorID, actorID, threadID)...)
+		GROUP BY viewer`, ThreadReply, threadID, reply, DirectReply, replyTo,
+		Mention, string(handles), postID, actorID, actorID, threadID)
 	return err
 }
 
@@ -53,8 +53,9 @@ const inboxVisible = `FROM inbox i JOIN posts p ON p.id = i.post_id
 	AND NOT EXISTS (SELECT 1 FROM thread_mutes WHERE viewer_id = i.viewer_id AND thread_id = t.id)`
 
 func (st *Store) InboxUnread(ctx context.Context, viewer int64) (int, error) {
+	const countUnreadInbox = `SELECT COUNT(*) ` + inboxVisible + ` AND i.is_read = 0`
 	var n int
-	err := st.db.QueryRowContext(ctx, `SELECT COUNT(*) `+inboxVisible+` AND i.is_read = 0`, viewer).Scan(&n)
+	err := st.db.QueryRowContext(ctx, countUnreadInbox, viewer).Scan(&n)
 	return n, err
 }
 

@@ -151,12 +151,14 @@ func (st *Store) Close() error { return st.db.Close() }
 
 // AccountByFingerprint loads the account for a key, or ErrNotFound.
 func (st *Store) AccountByFingerprint(ctx context.Context, fp string) (Account, error) {
-	return st.scanAccount(st.db.QueryRowContext(ctx, accountSelect+` WHERE a.fingerprint = ?`, fp))
+	const selectAccountByFingerprint = accountSelect + ` WHERE a.fingerprint = ?`
+	return st.scanAccount(st.db.QueryRowContext(ctx, selectAccountByFingerprint, fp))
 }
 
 // AccountByID loads an account by id.
 func (st *Store) AccountByID(ctx context.Context, id int64) (Account, error) {
-	return st.scanAccount(st.db.QueryRowContext(ctx, accountSelect+` WHERE a.id = ?`, id))
+	const selectAccountByID = accountSelect + ` WHERE a.id = ?`
+	return st.scanAccount(st.db.QueryRowContext(ctx, selectAccountByID, id))
 }
 
 const accountSelect = `SELECT a.id, a.fingerprint, a.public_key, a.handle, a.palette, a.bio, a.flair, a.created_at, a.last_seen,
@@ -272,7 +274,8 @@ func scanThread(sc interface{ Scan(...any) error }) (Thread, error) {
 
 // Threads lists a board's threads, pinned first then most recently active.
 func (st *Store) Threads(ctx context.Context, boardID int64) ([]Thread, error) {
-	rows, err := st.db.QueryContext(ctx, threadSelect+` WHERE t.board_id = ? ORDER BY t.pinned DESC, (t.pinned AND t.welcome) DESC, t.last_post_at DESC, t.id DESC`, boardID)
+	const selectBoardThreads = threadSelect + ` WHERE t.board_id = ? ORDER BY t.pinned DESC, (t.pinned AND t.welcome) DESC, t.last_post_at DESC, t.id DESC`
+	rows, err := st.db.QueryContext(ctx, selectBoardThreads, boardID)
 	if err != nil {
 		return nil, err
 	}
@@ -290,7 +293,8 @@ func (st *Store) Threads(ctx context.Context, boardID int64) ([]Thread, error) {
 
 // Thread loads one thread.
 func (st *Store) Thread(ctx context.Context, id int64) (Thread, error) {
-	t, err := scanThread(st.db.QueryRowContext(ctx, threadSelect+` WHERE t.id = ?`, id))
+	const selectThreadByID = threadSelect + ` WHERE t.id = ?`
+	t, err := scanThread(st.db.QueryRowContext(ctx, selectThreadByID, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Thread{}, ErrNotFound
 	}
@@ -299,13 +303,14 @@ func (st *Store) Thread(ctx context.Context, id int64) (Thread, error) {
 
 // Posts lists a thread's posts in order; viewer marks the viewer's kudos.
 func (st *Store) Posts(ctx context.Context, threadID, viewer int64) ([]Post, error) {
-	rows, err := st.db.QueryContext(ctx, `
+	const selectThreadPosts = `
 		SELECT p.id, p.thread_id, p.author_id, a.handle, a.palette, a.fingerprint, CASE WHEN p.removed = 0 THEN p.flair ELSE '' END,
 		  CASE WHEN p.removed = 0 THEN p.body ELSE '' END, p.created_at, p.removed, p.deleted,
 		  (SELECT COUNT(*) FROM kudos k WHERE k.post_id = p.id),
-		  EXISTS(SELECT 1 FROM kudos k WHERE k.post_id = p.id AND k.account_id = ?), `+roleSQL+`, p.edited_at, p.revision
+		  EXISTS(SELECT 1 FROM kudos k WHERE k.post_id = p.id AND k.account_id = ?), ` + roleSQL + `, p.edited_at, p.revision
 		FROM posts p JOIN accounts a ON a.id = p.author_id
-		WHERE p.thread_id = ? ORDER BY p.id`, viewer, threadID)
+		WHERE p.thread_id = ? ORDER BY p.id`
+	rows, err := st.db.QueryContext(ctx, selectThreadPosts, viewer, threadID)
 	if err != nil {
 		return nil, err
 	}

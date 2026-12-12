@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -123,7 +124,7 @@ func TestBridgeMovesButTheStructureStays(t *testing.T) {
 	if sky(a) == sky(b) {
 		t.Error("the birds did not move")
 	}
-	if frame(0.0)[0] != frame(0.0)[0] || strings.Join(frame(5), "") != strings.Join(frame(5), "") {
+	if repeatAtZero, repeatAtFive := frame(0), frame(5); !slices.Equal(a, repeatAtZero) || !slices.Equal(frame(5), repeatAtFive) {
 		t.Error("render is not a pure function of time")
 	}
 }

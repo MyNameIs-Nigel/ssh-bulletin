@@ -56,13 +56,14 @@ func scanChat(rows *sql.Rows) ([]ChatMessage, error) {
 // ChatBefore returns up to limit visible messages older than beforeID (0 for
 // the newest), oldest first.
 func (st *Store) ChatBefore(ctx context.Context, boardID, beforeID, viewer int64, limit int) ([]ChatMessage, error) {
-	q := chatSelect + ` WHERE c.board_id = ?` + visibleChat + unmutedChat
-	args := []any{boardID, viewer}
+	const visibleOnBoard = chatSelect + ` WHERE c.board_id = ?` + visibleChat + unmutedChat
+	const newest = visibleOnBoard + ` ORDER BY c.id DESC LIMIT ?`
+	const older = visibleOnBoard + ` AND c.id < ? ORDER BY c.id DESC LIMIT ?`
+	query, args := newest, []any{boardID, viewer, limit}
 	if beforeID > 0 {
-		q += ` AND c.id < ?`
-		args = append(args, beforeID)
+		query, args = older, []any{boardID, viewer, beforeID, limit}
 	}
-	rows, err := st.db.QueryContext(ctx, q+` ORDER BY c.id DESC LIMIT ?`, append(args, limit)...)
+	rows, err := st.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -74,8 +75,9 @@ func (st *Store) ChatBefore(ctx context.Context, boardID, beforeID, viewer int64
 // ChatAfter returns up to limit visible messages newer than afterID, oldest
 // first.
 func (st *Store) ChatAfter(ctx context.Context, boardID, afterID, viewer int64, limit int) ([]ChatMessage, error) {
-	rows, err := st.db.QueryContext(ctx, chatSelect+` WHERE c.board_id = ? AND c.id > ?`+visibleChat+unmutedChat+
-		` ORDER BY c.id LIMIT ?`, boardID, afterID, viewer, limit)
+	const selectChatAfter = chatSelect + ` WHERE c.board_id = ? AND c.id > ?` + visibleChat + unmutedChat +
+		` ORDER BY c.id LIMIT ?`
+	rows, err := st.db.QueryContext(ctx, selectChatAfter, boardID, afterID, viewer, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -85,6 +87,7 @@ func (st *Store) ChatAfter(ctx context.Context, boardID, afterID, viewer int64, 
 // PostChat appends a message to a board's chat after checking the quotas in
 // the same transaction.
 func (st *Store) PostChat(ctx context.Context, boardID, authorID int64, body string, now int64) (ChatMessage, error) {
+	const selectPostedChat = chatSelect + ` WHERE c.id = ?`
 	tx, err := st.beginAccountWrite(ctx, authorID, now)
 	if err != nil {
 		return ChatMessage{}, err
@@ -106,7 +109,7 @@ func (st *Store) PostChat(ctx context.Context, boardID, authorID int64, body str
 		return ChatMessage{}, err
 	}
 	id, _ := res.LastInsertId()
-	rows, err := tx.QueryContext(ctx, chatSelect+` WHERE c.id = ?`, id)
+	rows, err := tx.QueryContext(ctx, selectPostedChat, id)
 	if err != nil {
 		return ChatMessage{}, err
 	}

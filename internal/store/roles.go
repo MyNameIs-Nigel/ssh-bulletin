@@ -59,8 +59,9 @@ func (st *Store) ClaimOwner(ctx context.Context, fingerprint string) error {
 }
 
 func accountRole(ctx context.Context, tx *sql.Tx, id int64) (Role, error) {
+	const selectAccountRole = `SELECT ` + roleSQL + ` FROM accounts a WHERE a.id = ?`
 	var role Role
-	err := tx.QueryRowContext(ctx, `SELECT `+roleSQL+` FROM accounts a WHERE a.id = ?`, id).Scan(&role)
+	err := tx.QueryRowContext(ctx, selectAccountRole, id).Scan(&role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrForbidden
 	}
@@ -70,6 +71,7 @@ func accountRole(ctx context.Context, tx *sql.Tx, id int64) (Role, error) {
 // SetAdmin checks the caller and the handle/key pair in the same transaction
 // as the role update, so a concurrent rename cannot change its target.
 func (st *Store) SetAdmin(ctx context.Context, actorID int64, handle, fingerprint string, grant bool, now int64) (Account, error) {
+	const selectTargetAccount = accountSelect + ` WHERE a.handle_lower = ?`
 	tx, err := st.beginAccountWrite(ctx, actorID, now)
 	if err != nil {
 		return Account{}, err
@@ -82,7 +84,7 @@ func (st *Store) SetAdmin(ctx context.Context, actorID int64, handle, fingerprin
 	if role != RoleOwner {
 		return Account{}, ErrForbidden
 	}
-	target, err := st.scanAccount(tx.QueryRowContext(ctx, accountSelect+` WHERE a.handle_lower = ?`, strings.ToLower(handle)))
+	target, err := st.scanAccount(tx.QueryRowContext(ctx, selectTargetAccount, strings.ToLower(handle)))
 	if err != nil {
 		return Account{}, err
 	}
@@ -107,6 +109,8 @@ func (st *Store) SetAdmin(ctx context.Context, actorID int64, handle, fingerprin
 
 // Admins lists the current admins for the owner.
 func (st *Store) Admins(ctx context.Context, actorID int64, offset, limit int) ([]Account, error) {
+	const selectAdmins = accountSelect + `
+		JOIN admins ON admins.account_id = a.id ORDER BY a.handle_lower, a.id LIMIT ? OFFSET ?`
 	tx, err := st.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -119,8 +123,7 @@ func (st *Store) Admins(ctx context.Context, actorID int64, offset, limit int) (
 	if role != RoleOwner {
 		return nil, ErrForbidden
 	}
-	rows, err := tx.QueryContext(ctx, accountSelect+`
-		JOIN admins ON admins.account_id = a.id ORDER BY a.handle_lower, a.id LIMIT ? OFFSET ?`, limit, offset)
+	rows, err := tx.QueryContext(ctx, selectAdmins, limit, offset)
 	if err != nil {
 		return nil, err
 	}
