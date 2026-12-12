@@ -32,14 +32,6 @@ type ChatMessage struct {
 	CreatedAt     int64
 }
 
-const chatSelect = `SELECT c.id, c.board_id, c.author_id, a.handle, a.palette, ` + roleSQL + `, c.body, c.created_at
-	FROM chat_messages c JOIN accounts a ON a.id = c.author_id`
-
-// visibleChat filters out deleted and removed messages: chat has no
-// placeholders, a withdrawn line simply disappears.
-const visibleChat = ` AND c.deleted = 0 AND c.removed = 0`
-const unmutedChat = ` AND NOT EXISTS(SELECT 1 FROM mutes WHERE viewer_id = ? AND muted_id = c.author_id)`
-
 func scanChat(rows *sql.Rows) ([]ChatMessage, error) {
 	defer rows.Close()
 	var out []ChatMessage
@@ -56,9 +48,25 @@ func scanChat(rows *sql.Rows) ([]ChatMessage, error) {
 // ChatBefore returns up to limit visible messages older than beforeID (0 for
 // the newest), oldest first.
 func (st *Store) ChatBefore(ctx context.Context, boardID, beforeID, viewer int64, limit int) ([]ChatMessage, error) {
-	const visibleOnBoard = chatSelect + ` WHERE c.board_id = ?` + visibleChat + unmutedChat
-	const newest = visibleOnBoard + ` ORDER BY c.id DESC LIMIT ?`
-	const older = visibleOnBoard + ` AND c.id < ? ORDER BY c.id DESC LIMIT ?`
+	const newest = `SELECT c.id, c.board_id, c.author_id, a.handle, a.palette,
+		CASE
+			WHEN a.fingerprint = (SELECT fingerprint FROM owner WHERE singleton = 1) THEN 'SU'
+			WHEN EXISTS (SELECT 1 FROM admins WHERE account_id = a.id) THEN 'A'
+			ELSE '' END, c.body, c.created_at
+		FROM chat_messages c JOIN accounts a ON a.id = c.author_id
+		WHERE c.board_id = ? AND c.deleted = 0 AND c.removed = 0
+		AND NOT EXISTS (SELECT 1 FROM mutes WHERE viewer_id = ? AND muted_id = c.author_id)
+		ORDER BY c.id DESC LIMIT ?`
+	const older = `SELECT c.id, c.board_id, c.author_id, a.handle, a.palette,
+		CASE
+			WHEN a.fingerprint = (SELECT fingerprint FROM owner WHERE singleton = 1) THEN 'SU'
+			WHEN EXISTS (SELECT 1 FROM admins WHERE account_id = a.id) THEN 'A'
+			ELSE '' END, c.body, c.created_at
+		FROM chat_messages c JOIN accounts a ON a.id = c.author_id
+		WHERE c.board_id = ? AND c.deleted = 0 AND c.removed = 0
+		AND NOT EXISTS (SELECT 1 FROM mutes WHERE viewer_id = ? AND muted_id = c.author_id)
+		AND c.id < ?
+		ORDER BY c.id DESC LIMIT ?`
 	query, args := newest, []any{boardID, viewer, limit}
 	if beforeID > 0 {
 		query, args = older, []any{boardID, viewer, beforeID, limit}
@@ -75,8 +83,15 @@ func (st *Store) ChatBefore(ctx context.Context, boardID, beforeID, viewer int64
 // ChatAfter returns up to limit visible messages newer than afterID, oldest
 // first.
 func (st *Store) ChatAfter(ctx context.Context, boardID, afterID, viewer int64, limit int) ([]ChatMessage, error) {
-	const selectChatAfter = chatSelect + ` WHERE c.board_id = ? AND c.id > ?` + visibleChat + unmutedChat +
-		` ORDER BY c.id LIMIT ?`
+	const selectChatAfter = `SELECT c.id, c.board_id, c.author_id, a.handle, a.palette,
+		CASE
+			WHEN a.fingerprint = (SELECT fingerprint FROM owner WHERE singleton = 1) THEN 'SU'
+			WHEN EXISTS (SELECT 1 FROM admins WHERE account_id = a.id) THEN 'A'
+			ELSE '' END, c.body, c.created_at
+		FROM chat_messages c JOIN accounts a ON a.id = c.author_id
+		WHERE c.board_id = ? AND c.id > ? AND c.deleted = 0 AND c.removed = 0
+		AND NOT EXISTS (SELECT 1 FROM mutes WHERE viewer_id = ? AND muted_id = c.author_id)
+		ORDER BY c.id LIMIT ?`
 	rows, err := st.db.QueryContext(ctx, selectChatAfter, boardID, afterID, viewer, limit)
 	if err != nil {
 		return nil, err
@@ -87,7 +102,13 @@ func (st *Store) ChatAfter(ctx context.Context, boardID, afterID, viewer int64, 
 // PostChat appends a message to a board's chat after checking the quotas in
 // the same transaction.
 func (st *Store) PostChat(ctx context.Context, boardID, authorID int64, body string, now int64) (ChatMessage, error) {
-	const selectPostedChat = chatSelect + ` WHERE c.id = ?`
+	const selectPostedChat = `SELECT c.id, c.board_id, c.author_id, a.handle, a.palette,
+		CASE
+			WHEN a.fingerprint = (SELECT fingerprint FROM owner WHERE singleton = 1) THEN 'SU'
+			WHEN EXISTS (SELECT 1 FROM admins WHERE account_id = a.id) THEN 'A'
+			ELSE '' END, c.body, c.created_at
+		FROM chat_messages c JOIN accounts a ON a.id = c.author_id
+		WHERE c.id = ?`
 	tx, err := st.beginAccountWrite(ctx, authorID, now)
 	if err != nil {
 		return ChatMessage{}, err

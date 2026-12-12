@@ -53,7 +53,11 @@ const inboxVisible = `FROM inbox i JOIN posts p ON p.id = i.post_id
 	AND NOT EXISTS (SELECT 1 FROM thread_mutes WHERE viewer_id = i.viewer_id AND thread_id = t.id)`
 
 func (st *Store) InboxUnread(ctx context.Context, viewer int64) (int, error) {
-	const countUnreadInbox = `SELECT COUNT(*) ` + inboxVisible + ` AND i.is_read = 0`
+	const countUnreadInbox = `SELECT COUNT(*) FROM inbox i JOIN posts p ON p.id = i.post_id
+		JOIN threads t ON t.id = p.thread_id JOIN accounts a ON a.id = p.author_id
+		WHERE i.viewer_id = ? AND p.removed = 0 AND p.deleted = 0 AND t.removed = 0
+		AND NOT EXISTS (SELECT 1 FROM mutes WHERE viewer_id = i.viewer_id AND muted_id = p.author_id)
+		AND NOT EXISTS (SELECT 1 FROM thread_mutes WHERE viewer_id = i.viewer_id AND thread_id = t.id) AND i.is_read = 0`
 	var n int
 	err := st.db.QueryRowContext(ctx, countUnreadInbox, viewer).Scan(&n)
 	return n, err
