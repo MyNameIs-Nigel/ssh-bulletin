@@ -33,7 +33,7 @@ func TestChatSendCleansAndBroadcasts(t *testing.T) {
 	events, unsub := svc.Broker().Subscribe()
 	defer unsub()
 
-	msg, err := svc.SendChat(ctx, alice, boards[1].ID, "  hi\x1b[31m there\nfriend‮ ")
+	msg, err := svc.SendChat(ctx, alice, boards[1].ID, "  hi\x1b[31m there\nfriend\u202e ")
 	if err != nil {
 		t.Fatal(err)
 	}

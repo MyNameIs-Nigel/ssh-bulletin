@@ -260,20 +260,23 @@ func (st *Store) ModerationPage(ctx context.Context, actorID int64, view Moderat
 		LEFT JOIN posts p ON l.target_kind = 'post' AND p.id = l.target_id
 		LEFT JOIN threads t ON t.id = p.thread_id LEFT JOIN accounts a ON a.id = p.author_id
 		JOIN accounts actor ON actor.id = l.actor_id`
-	var filter string
+	const queue = selectLog + ` WHERE l.action = 'reported' AND l.resolved = 0 ORDER BY l.id LIMIT ? OFFSET ?`
+	const history = selectLog + ` ORDER BY l.id DESC LIMIT ? OFFSET ?`
+	const removed = selectLog + ` WHERE p.removed = 1 AND l.action = 'removed' AND l.id =
+		(SELECT MAX(id) FROM moderation_log WHERE target_kind = 'post' AND target_id = p.id AND action = 'removed')
+		ORDER BY l.id DESC LIMIT ? OFFSET ?`
+	var query string
 	switch view {
 	case QueueView:
-		filter = `WHERE l.action = 'reported' AND l.resolved = 0 ORDER BY l.id`
+		query = queue
 	case HistoryView:
-		filter = `ORDER BY l.id DESC`
+		query = history
 	case RemovedView:
-		filter = `WHERE p.removed = 1 AND l.action = 'removed' AND l.id =
-			(SELECT MAX(id) FROM moderation_log WHERE target_kind = 'post' AND target_id = p.id AND action = 'removed')
-			ORDER BY l.id DESC`
+		query = removed
 	default:
 		return nil, ErrNotFound
 	}
-	rows, err := tx.QueryContext(ctx, selectLog+" "+filter+` LIMIT ? OFFSET ?`, limit, offset)
+	rows, err := tx.QueryContext(ctx, query, limit, offset)
 	if err != nil {
 		return nil, err
 	}

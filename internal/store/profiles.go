@@ -13,13 +13,17 @@ type ProfileEntry struct {
 // SearchProfiles matches only usernames. Exact matches come first, followed
 // by prefixes and then other substring matches.
 func (st *Store) SearchProfiles(ctx context.Context, query string, viewer int64, friendsOnly bool, limit int) ([]ProfileEntry, error) {
-	rows, err := st.db.QueryContext(ctx, `
-		SELECT a.id, a.handle, a.palette, `+roleSQL+`
+	const selectProfiles = `SELECT a.id, a.handle, a.palette,
+		CASE
+			WHEN a.fingerprint = (SELECT fingerprint FROM owner WHERE singleton = 1) THEN 'SU'
+			WHEN EXISTS (SELECT 1 FROM admins WHERE account_id = a.id) THEN 'A'
+			ELSE '' END
 		FROM accounts a
 		WHERE instr(a.handle_lower, ?1) > 0
-		  AND (NOT ?2 OR EXISTS (SELECT 1 FROM friends f WHERE f.viewer_id = ?3 AND f.friend_id = a.id))
+		AND (NOT ?2 OR EXISTS (SELECT 1 FROM friends f WHERE f.viewer_id = ?3 AND f.friend_id = a.id))
 		ORDER BY (a.handle_lower = ?1) DESC, (instr(a.handle_lower, ?1) = 1) DESC, a.handle_lower
-		LIMIT ?4`, query, friendsOnly, viewer, limit)
+		LIMIT ?4`
+	rows, err := st.db.QueryContext(ctx, selectProfiles, query, friendsOnly, viewer, limit)
 	if err != nil {
 		return nil, err
 	}

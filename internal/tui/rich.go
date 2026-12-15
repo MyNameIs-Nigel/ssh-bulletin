@@ -191,8 +191,9 @@ func linkText(t board.Target, src string) (text, extra string) {
 }
 
 func shortURL(u string) string {
-	for _, p := range []string{"https://", "http://", "HTTPS://", "HTTP://"} {
-		u = strings.TrimPrefix(u, p)
+	if scheme, rest, ok := strings.Cut(u, "://"); ok &&
+		(strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")) {
+		u = rest
 	}
 	u = strings.TrimPrefix(u, "www.")
 	return clip(strings.TrimSuffix(u, "/"), 48)

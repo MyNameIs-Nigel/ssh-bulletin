@@ -6,8 +6,8 @@ import (
 )
 
 func TestCleanStripsEscapes(t *testing.T) {
-	evil := "hi\x1b[2J\x1b]0;pwned\x07 there‮\r\nnext\x00"
-	if got := CleanLine(evil); strings.ContainsAny(got, "\x1b\x07\x00‮\n") || got != "hi[2J]0;pwned there next" {
+	evil := "hi\x1b[2J\x1b]0;pwned\x07 there\u202e\r\nnext\x00"
+	if got := CleanLine(evil); strings.ContainsAny(got, "\x1b\x07\x00\u202e\n") || got != "hi[2J]0;pwned there next" {
 		t.Fatalf("CleanLine = %q", got)
 	}
 	body := CleanBody("a\x1b[31m\n\n\n\nb\t\n")

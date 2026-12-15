@@ -151,18 +151,29 @@ func (st *Store) Close() error { return st.db.Close() }
 
 // AccountByFingerprint loads the account for a key, or ErrNotFound.
 func (st *Store) AccountByFingerprint(ctx context.Context, fp string) (Account, error) {
-	return st.scanAccount(st.db.QueryRowContext(ctx, accountSelect+` WHERE a.fingerprint = ?`, fp))
+	const selectAccountByFingerprint = `SELECT a.id, a.fingerprint, a.public_key, a.handle, a.palette, a.bio, a.flair, a.created_at, a.last_seen,
+		(SELECT COUNT(*) FROM posts p
+		WHERE p.author_id = a.id AND p.removed = 0 AND p.deleted = 0),
+		CASE
+			WHEN a.fingerprint = (SELECT fingerprint FROM owner WHERE singleton = 1) THEN 'SU'
+			WHEN EXISTS (SELECT 1 FROM admins WHERE account_id = a.id) THEN 'A'
+			ELSE '' END, a.handle_change_required
+		FROM accounts a WHERE a.fingerprint = ?`
+	return st.scanAccount(st.db.QueryRowContext(ctx, selectAccountByFingerprint, fp))
 }
 
 // AccountByID loads an account by id.
 func (st *Store) AccountByID(ctx context.Context, id int64) (Account, error) {
-	return st.scanAccount(st.db.QueryRowContext(ctx, accountSelect+` WHERE a.id = ?`, id))
-}
-
-const accountSelect = `SELECT a.id, a.fingerprint, a.public_key, a.handle, a.palette, a.bio, a.flair, a.created_at, a.last_seen,
-	(SELECT COUNT(*) FROM posts p
+	const selectAccountByID = `SELECT a.id, a.fingerprint, a.public_key, a.handle, a.palette, a.bio, a.flair, a.created_at, a.last_seen,
+		(SELECT COUNT(*) FROM posts p
 		WHERE p.author_id = a.id AND p.removed = 0 AND p.deleted = 0),
-	` + roleSQL + `, a.handle_change_required FROM accounts a`
+		CASE
+			WHEN a.fingerprint = (SELECT fingerprint FROM owner WHERE singleton = 1) THEN 'SU'
+			WHEN EXISTS (SELECT 1 FROM admins WHERE account_id = a.id) THEN 'A'
+			ELSE '' END, a.handle_change_required
+		FROM accounts a WHERE a.id = ?`
+	return st.scanAccount(st.db.QueryRowContext(ctx, selectAccountByID, id))
+}
 
 func (st *Store) scanAccount(row interface{ Scan(...any) error }) (Account, error) {
 	var a Account
@@ -255,14 +266,6 @@ func (st *Store) Boards(ctx context.Context) ([]Board, error) {
 	return out, rows.Err()
 }
 
-const threadSelect = `SELECT t.id, t.board_id,
-	CASE WHEN t.removed = 1 THEN '< removed >' ELSE t.title END,
-	t.author_id, a.handle, a.palette, t.created_at, t.last_post_at,
-	(SELECT COUNT(*) FROM posts p WHERE p.thread_id = t.id AND p.id > opening.id AND p.removed = 0 AND p.deleted = 0),
-	t.pinned, CASE WHEN t.removed = 0 THEN opening.flair ELSE '' END, ` + roleSQL + `, t.removed, (t.removed = 1 OR opening.deleted = 1), t.lock_reason
-	FROM threads t JOIN accounts a ON a.id = t.author_id
-	JOIN posts opening ON opening.id = (SELECT MIN(p.id) FROM posts p WHERE p.thread_id = t.id)`
-
 func scanThread(sc interface{ Scan(...any) error }) (Thread, error) {
 	var t Thread
 	err := sc.Scan(&t.ID, &t.BoardID, &t.Title, &t.AuthorID, &t.AuthorHandle, &t.AuthorPalette,
@@ -272,7 +275,20 @@ func scanThread(sc interface{ Scan(...any) error }) (Thread, error) {
 
 // Threads lists a board's threads, pinned first then most recently active.
 func (st *Store) Threads(ctx context.Context, boardID int64) ([]Thread, error) {
-	rows, err := st.db.QueryContext(ctx, threadSelect+` WHERE t.board_id = ? ORDER BY t.pinned DESC, (t.pinned AND t.welcome) DESC, t.last_post_at DESC, t.id DESC`, boardID)
+	const selectBoardThreads = `SELECT t.id, t.board_id,
+		CASE WHEN t.removed = 1 THEN '< removed >' ELSE t.title END,
+		t.author_id, a.handle, a.palette, t.created_at, t.last_post_at,
+		(SELECT COUNT(*) FROM posts p WHERE p.thread_id = t.id AND p.id > opening.id AND p.removed = 0 AND p.deleted = 0),
+		t.pinned, CASE WHEN t.removed = 0 THEN opening.flair ELSE '' END,
+		CASE
+			WHEN a.fingerprint = (SELECT fingerprint FROM owner WHERE singleton = 1) THEN 'SU'
+			WHEN EXISTS (SELECT 1 FROM admins WHERE account_id = a.id) THEN 'A'
+			ELSE '' END, t.removed, (t.removed = 1 OR opening.deleted = 1), t.lock_reason
+		FROM threads t JOIN accounts a ON a.id = t.author_id
+		JOIN posts opening ON opening.id = (SELECT MIN(p.id) FROM posts p WHERE p.thread_id = t.id)
+		WHERE t.board_id = ?
+		ORDER BY t.pinned DESC, (t.pinned AND t.welcome) DESC, t.last_post_at DESC, t.id DESC`
+	rows, err := st.db.QueryContext(ctx, selectBoardThreads, boardID)
 	if err != nil {
 		return nil, err
 	}
@@ -290,7 +306,19 @@ func (st *Store) Threads(ctx context.Context, boardID int64) ([]Thread, error) {
 
 // Thread loads one thread.
 func (st *Store) Thread(ctx context.Context, id int64) (Thread, error) {
-	t, err := scanThread(st.db.QueryRowContext(ctx, threadSelect+` WHERE t.id = ?`, id))
+	const selectThreadByID = `SELECT t.id, t.board_id,
+		CASE WHEN t.removed = 1 THEN '< removed >' ELSE t.title END,
+		t.author_id, a.handle, a.palette, t.created_at, t.last_post_at,
+		(SELECT COUNT(*) FROM posts p WHERE p.thread_id = t.id AND p.id > opening.id AND p.removed = 0 AND p.deleted = 0),
+		t.pinned, CASE WHEN t.removed = 0 THEN opening.flair ELSE '' END,
+		CASE
+			WHEN a.fingerprint = (SELECT fingerprint FROM owner WHERE singleton = 1) THEN 'SU'
+			WHEN EXISTS (SELECT 1 FROM admins WHERE account_id = a.id) THEN 'A'
+			ELSE '' END, t.removed, (t.removed = 1 OR opening.deleted = 1), t.lock_reason
+		FROM threads t JOIN accounts a ON a.id = t.author_id
+		JOIN posts opening ON opening.id = (SELECT MIN(p.id) FROM posts p WHERE p.thread_id = t.id)
+		WHERE t.id = ?`
+	t, err := scanThread(st.db.QueryRowContext(ctx, selectThreadByID, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Thread{}, ErrNotFound
 	}
@@ -299,13 +327,17 @@ func (st *Store) Thread(ctx context.Context, id int64) (Thread, error) {
 
 // Posts lists a thread's posts in order; viewer marks the viewer's kudos.
 func (st *Store) Posts(ctx context.Context, threadID, viewer int64) ([]Post, error) {
-	rows, err := st.db.QueryContext(ctx, `
-		SELECT p.id, p.thread_id, p.author_id, a.handle, a.palette, a.fingerprint, CASE WHEN p.removed = 0 THEN p.flair ELSE '' END,
-		  CASE WHEN p.removed = 0 THEN p.body ELSE '' END, p.created_at, p.removed, p.deleted,
-		  (SELECT COUNT(*) FROM kudos k WHERE k.post_id = p.id),
-		  EXISTS(SELECT 1 FROM kudos k WHERE k.post_id = p.id AND k.account_id = ?), `+roleSQL+`, p.edited_at, p.revision
+	const selectThreadPosts = `SELECT p.id, p.thread_id, p.author_id, a.handle, a.palette, a.fingerprint, CASE WHEN p.removed = 0 THEN p.flair ELSE '' END,
+		CASE WHEN p.removed = 0 THEN p.body ELSE '' END, p.created_at, p.removed, p.deleted,
+		(SELECT COUNT(*) FROM kudos k WHERE k.post_id = p.id),
+		EXISTS(SELECT 1 FROM kudos k WHERE k.post_id = p.id AND k.account_id = ?),
+		CASE
+			WHEN a.fingerprint = (SELECT fingerprint FROM owner WHERE singleton = 1) THEN 'SU'
+			WHEN EXISTS (SELECT 1 FROM admins WHERE account_id = a.id) THEN 'A'
+			ELSE '' END, p.edited_at, p.revision
 		FROM posts p JOIN accounts a ON a.id = p.author_id
-		WHERE p.thread_id = ? ORDER BY p.id`, viewer, threadID)
+		WHERE p.thread_id = ? ORDER BY p.id`
+	rows, err := st.db.QueryContext(ctx, selectThreadPosts, viewer, threadID)
 	if err != nil {
 		return nil, err
 	}
